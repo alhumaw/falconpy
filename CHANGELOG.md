@@ -284,6 +284,10 @@
     > Unit testing expanded to complete code coverage.
     - `tests/test_workflows.py`
 
++ Updated: Added the user's last login time (`last_login_at`) to the CSV output of the get user grants sample. Closes #1395.
+    - `samples/user_management/get_user_grants.py`
+    - Thanks go out to @afroz1 for suggesting this addition! 🙇
+
 ## Issues resolved
 + Fixed: A JSON response that could not be parsed and contained non-ASCII characters returned a `500` error reading `'ascii' codec can't decode byte`. The fallback decoder now uses UTF-8, so these responses are parsed when valid and otherwise returned through the standard non-JSON response handling. Closes #1298.
     - `_util/_functions.py`
@@ -323,6 +327,13 @@
     - `api_complete/_legacy.py`
     - `tests/test_path_encoding.py`
     - Thanks go out to @giri-kondisetty for identifying, reporting and contributing the fix for this issue! 🙇
+
++ Fixed: The sensor download sample fails with a `KeyError` when downloading sensors because the API returns installers for platforms other than Windows, macOS and Linux (such as `vmware`). The platform list is now built from the API response. Closes #1361.
+    - `samples/sensor_download/download_sensor.py`
+    - Thanks go out to @carlosmmatos for identifying and reporting this issue! 🙇
+
++ Fixed: The RTR bulk execute sample only displayed the first page of command output. Output that spans more than one result is now retrieved before the sessions are closed. Closes #992.
+    - `samples/rtr/bulk_execute.py`
 
 + Fixed: _run_integration_task_v2_ built a body payload from the provided keywords but did not send it.
     - `aspm.py`
