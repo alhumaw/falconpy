@@ -23,6 +23,7 @@ API Scopes:
     RTR ADMIN   - READ, WRITE
 """
 import os
+import time
 from argparse import ArgumentParser, RawTextHelpFormatter
 try:
     from falconpy import Hosts, RealTimeResponse, RealTimeResponseAdmin
@@ -58,6 +59,42 @@ def parse_command_line():
                         )
 
     return parser.parse_args()
+
+
+def collect_output(admin: RealTimeResponseAdmin, host_result: dict, timeout: int) -> dict:
+    """Return the complete output for one host, retrieving any pages beyond the first.
+
+    When a command's output is larger than a single result, the batch response is
+    marked incomplete. The remaining output is retrieved with the admin command
+    status operation, using the task ID and the next sequence ID. Waiting for a
+    page that is not ready yet stops after the command timeout.
+    """
+    output = {"stdout": host_result.get("stdout", ""),
+              "stderr": host_result.get("stderr", ""),
+              "errors": list(host_result.get("errors") or [])
+              }
+    complete = host_result.get("complete", True)
+    sequence = host_result.get("sequence_id", 0) + 1
+    deadline = time.monotonic() + timeout
+    while not complete:
+        page = admin.check_admin_command_status(cloud_request_id=host_result["task_id"], sequence_id=sequence)
+        if page["status_code"] != 200 or not page["body"]["resources"]:
+            output["errors"].extend(page["body"].get("errors") or [])
+            break
+        detail = page["body"]["resources"][0]
+        complete = detail.get("complete", True)
+        if not detail.get("stdout") and not detail.get("stderr") and not complete:
+            # This page is not ready yet, so ask for it again shortly.
+            if time.monotonic() > deadline:
+                output["errors"].append({"code": 408, "message": "Timed out waiting for the remaining output."})
+                break
+            time.sleep(1)
+            continue
+        output["stdout"] += detail.get("stdout", "")
+        output["stderr"] += detail.get("stderr", "")
+        sequence += 1
+
+    return output
 
 
 # Constants used for display formatting
@@ -142,6 +179,13 @@ cloud_request = rtr_admin.batch_admin_command(base_command="runscript",
                                               command_string=f"runscript -Raw=```{COMMAND}```"
                                               )
 
+# Retrieve every host's full output while the sessions are still open
+outputs = {}
+if cloud_request["status_code"] == 201:
+    results = cloud_request["body"]["combined"]["resources"]
+    for result in results:
+        outputs[result] = collect_output(rtr_admin, results[result], TIMEOUT)
+
 print("Closing sessions with target hosts.")
 # Close all of our open sessions with these hosts
 for session_id in session_list:
@@ -150,12 +194,10 @@ for session_id in session_list:
     else:
         print(f"Unable to delete session {BOLD}{session_id}{NOCOLOR}.")
 
-# Parse and output the results
+# Output the results
 if cloud_request["status_code"] == 201:
-    results = cloud_request["body"]["combined"]["resources"]
-    for result in results:
+    for result, out_data in outputs.items():
         print(f"{BOLD}\n{device_map[result]}{NOCOLOR}")
-        out_data = results[result]
         if out_data["stdout"]:
             print(out_data["stdout"])
         if out_data["stderr"]:
