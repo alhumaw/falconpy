@@ -86,11 +86,8 @@ def consume_arguments():
 
 def get_version_map(sensor_versions: list):  # pylint: disable=R0914
     """Create a mapping of all available sensor versions."""
-    version_map = {
-        "windows": {},
-        "mac": {},
-        "linux": {}
-    }
+    # Platforms are taken from the response so new ones (vmware, android, ...) are handled.
+    version_map = {}
 
     for version in sensor_versions["body"]["resources"]:
         ver = version.get("version", None)
@@ -136,12 +133,13 @@ def get_version_map(sensor_versions: list):  # pylint: disable=R0914
                         eldest = True
 
             if not tracked and not current and not prev and not eldest:
-                version_map[plat][f"{os_name} {os_ver}".strip()] = {}
-                version_map[plat][f"{os_name} {os_ver}".strip()]["current"] = {
-                    "name": name,
-                    "version": ver,
-                    "description": desc,
-                    "sha256": sha
+                version_map.setdefault(plat, {})[f"{os_name} {os_ver}".strip()] = {
+                    "current": {
+                        "name": name,
+                        "version": ver,
+                        "description": desc,
+                        "sha256": sha
+                    }
                 }
 
     return version_map
