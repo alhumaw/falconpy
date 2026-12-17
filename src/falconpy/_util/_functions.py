@@ -47,7 +47,6 @@ except (ImportError, ModuleNotFoundError):  # Support import as a module
 from json.decoder import JSONDecodeError as StdJSONDecodeError
 from urllib.parse import quote
 from typing import Dict, Any, Union, Optional, List, TYPE_CHECKING
-from copy import deepcopy
 from logging import Logger
 import requests
 import urllib3
@@ -62,6 +61,8 @@ from .._constant import (
     USER_AGENT as _USER_AGENT,
     MAX_DEBUG_RECORDS,
     GLOBAL_API_MAX_RETURN,
+    LOG_SECRET_KEYS,
+    LOG_IDENTITY_KEYS,
     MAX_ERROR_PAYLOAD_LENGTH
 )
 from .._error import (
@@ -542,10 +543,10 @@ def log_api_payloads(api: APIRequest, headers: dict):
         _body_payload = api.body_payload
         _data_payload = api.data_payload
         if api.sanitize_log:
-            _headers = sanitize_dictionary(deepcopy(headers))
-            _param_payload = sanitize_dictionary(deepcopy(api.param_payload))
-            _body_payload = sanitize_dictionary(deepcopy(api.body_payload))
-            _data_payload = sanitize_dictionary(deepcopy(api.data_payload))
+            _headers = sanitize_dictionary(headers)
+            _param_payload = sanitize_dictionary(api.param_payload)
+            _body_payload = sanitize_dictionary(api.body_payload)
+            _data_payload = sanitize_dictionary(api.data_payload)
         api.log_util.debug("ENDPOINT: %s (%s)", api.endpoint, api.method)
         api.log_util.debug("HEADERS: %s", _headers)
         api.log_util.debug("PARAMETERS: %s", _param_payload)
@@ -565,7 +566,7 @@ def log_api_activity(content_return: Union[dict, bytes], content_type: str, api:
 
         if content_type.startswith("application/json"):
             if api.sanitize_log:
-                api.log_util.debug("RESULT: %s", sanitize_dictionary(deepcopy(content_return), api.max_debug))
+                api.log_util.debug("RESULT: %s", sanitize_dictionary(content_return, api.max_debug))
             else:
                 api.log_util.debug("RESULT: %s", content_return)
         elif content_type.startswith("text/plain"):
@@ -961,24 +962,18 @@ def autodiscover_region(provided_base_url: str, auth_result: dict):
     return new_base_url
 
 
-def _redact_nested(item: Any):
-    """Redact secret values at any depth of a logged dictionary or list.
+def _is_logged_secret(key: Any, value: Any) -> bool:
+    """Return True when a logged value sits under a key named in LOG_SECRET_KEYS."""
+    return value is not None and not isinstance(value, bool) and str(key).lower() in LOG_SECRET_KEYS
 
-    A key is treated as secret when it is named "private_key" or when its name
-    contains "password" or "secret". Only string and bytes values are replaced.
-    """
+
+def _redacted_copy(item: Any) -> Any:
+    """Copy a logged dictionary or list, replacing secret values at any depth. The input is not changed."""
     if isinstance(item, dict):
-        for key, val in item.items():
-            name = str(key).lower()
-            if isinstance(val, (dict, list)):
-                _redact_nested(val)
-            elif isinstance(val, (str, bytes)) and (
-                    name == "private_key" or "password" in name or "secret" in name
-                    ):
-                item[key] = "REDACTED"
-    elif isinstance(item, list):
-        for element in item:
-            _redact_nested(element)
+        return {key: "REDACTED" if _is_logged_secret(key, val) else _redacted_copy(val) for key, val in item.items()}
+    if isinstance(item, list):
+        return [_redacted_copy(element) for element in item]
+    return item
 
 
 def sanitize_proxy(proxy: Any) -> Any:
@@ -1001,28 +996,30 @@ def sanitize_proxy(proxy: Any) -> Any:
 
 
 def sanitize_dictionary(dirty: Any, record_max: int = MAX_DEBUG_RECORDS) -> dict:
-    """Strip confidential data from logged dictionaries."""
-    cleaned = dirty
-    if isinstance(dirty, dict):  # pylint: disable=R1702
-        # cleaned = deepcopy(dict(dirty))
-        redacted = ["access_token", "client_id", "client_secret", "member_cid", "token"]
-        for redact in redacted:
-            if redact in cleaned:
-                cleaned[redact] = "REDACTED"
-            if "body" in cleaned:
-                if redact in cleaned["body"]:
-                    cleaned["body"][redact] = "REDACTED"
-                if "resources" in cleaned["body"]:
-                    # Log results are limited to MAX_DEBUG_RECORDS
-                    # number of items within the resources list
-                    if cleaned["body"]["resources"]:
-                        if isinstance(cleaned["body"]["resources"], list):
-                            del cleaned["body"]["resources"][max(1, min(record_max,
-                                                                        GLOBAL_API_MAX_RETURN
-                                                                        )):]
-        if "Authorization" in cleaned:
-            cleaned["Authorization"] = "Bearer REDACTED"
-        _redact_nested(cleaned)
+    """Return a copy of a logged dictionary with confidential data removed. The input is not changed.
+
+    Values under a key in LOG_SECRET_KEYS are redacted at any depth, LOG_IDENTITY_KEYS at the top
+    level and directly under body, and the Authorization header is masked. The body resources list
+    is cut to record_max items before it is copied, so a large response is never copied in full.
+    """
+    if not isinstance(dirty, dict):
+        return dirty
+    cleaned = {}
+    for key, val in dirty.items():
+        if key == "body" and isinstance(val, dict):
+            resources = val.get("resources")
+            if resources and isinstance(resources, list):
+                # Log results are limited to MAX_DEBUG_RECORDS items within the resources list
+                val = {**val, "resources": resources[:max(1, min(record_max, GLOBAL_API_MAX_RETURN))]}
+            val = {k: "REDACTED" if k in LOG_IDENTITY_KEYS else v for k, v in val.items()}
+        if key in LOG_IDENTITY_KEYS:
+            cleaned[key] = "REDACTED"
+        elif _is_logged_secret(key, val):
+            cleaned[key] = "REDACTED"
+        else:
+            cleaned[key] = _redacted_copy(val)
+    if "Authorization" in cleaned:
+        cleaned["Authorization"] = "Bearer REDACTED"
 
     return cleaned
 

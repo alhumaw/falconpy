@@ -35,7 +35,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <https://unlicense.org>
 """
-from typing import List
+from typing import FrozenSet, List
 from .._version import version
 PREFER_NONETYPE: List[str] = [
     "report_executions_download_get", "report_executions_download.get",
@@ -79,3 +79,13 @@ MIN_TOKEN_RENEW_WINDOW: int = 120
 MAX_RANDOM_STRING_LENGTH: int = 4096
 # Maximum length of a non-JSON error payload retained in a generated error message.
 MAX_ERROR_PAYLOAD_LENGTH: int = 4096
+# Secret key names redacted at any depth in debug logs when log sanitization is enabled (lower case).
+# Each one is a field, parameter or header name used by the API. [Issue #1534]
+LOG_SECRET_KEYS: FrozenSet[str] = frozenset({
+    "access_token", "accesstoken", "api_key", "api_token", "authorizationcode", "authtoken",
+    "client_secret", "document_password", "encrypted_private_key", "id_token", "invitation_token",
+    "password", "private_key", "refresh_token", "token", "uninstall_token", "webhook_secret",
+    "x-file-password"
+})
+# Identifiers redacted only at the top level of a logged payload and directly under its body.
+LOG_IDENTITY_KEYS: FrozenSet[str] = frozenset({"client_id", "member_cid"})
