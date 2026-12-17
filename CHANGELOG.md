@@ -342,6 +342,14 @@
     - `tests/test_path_encoding.py`
     - Thanks go out to @giri-kondisetty for identifying, reporting and contributing the fix for this issue! 🙇
 
++ Fixed: Debug logging writes nested body secrets and proxy credentials in clear while log sanitization is enabled. Sanitized logs now redact a fixed list of secret keys at any depth of request bodies, query parameters, headers and results (for example `private_key`, `password`, `client_secret`, `token`, `uninstall_token` and `X-File-Password`), and strip the user name and password from logged proxy URLs. Sanitizing now copies and redacts in one pass instead of copying the whole payload first, so large responses log faster. Closes #1534.
+    - `_constant/__init__.py`
+    - `_util/__init__.py`
+    - `_util/_functions.py`
+    - `tests/test_api_request.py`
+    - `tests/test_debug_log_redaction.py`
+    - Thanks go out to @giri-kondisetty for identifying, reporting and contributing the fix for this issue! 🙇
+
 + Fixed: Aggregate operations reject `None` for the `from`, `size`, `min_doc_count` and `max_doc_count` keywords, returning a `Keyword arguments are required to use this method.` error without sending the request. A keyword passed as `None` is now left out of the payload, and `0` is still sent. Closes #1541.
     - `_payload/_generic.py`
     - `tests/test_aggregate_payload.py`
